@@ -150,7 +150,11 @@ def install_local(repo_uri):
     ]
     if not refs:
         raise SystemExit(f"{LOCAL_REMOTE} does not provide {APP_ID}")
-    run(["flatpak", "install", "--user", "--reinstall", "--noninteractive",
+
+    # --reinstall looks up the origin recorded on the installed app (which may
+    # be an old flathub/*-origin remote). Remove the old install first instead.
+    run(["flatpak", "uninstall", "--user", "--noninteractive", APP_ID])
+    run(["flatpak", "install", "--user", "--noninteractive",
          LOCAL_REMOTE] + refs, check=True)
     run(["flatpak", "remote-modify", "--user", "--disable", LOCAL_REMOTE])
 
