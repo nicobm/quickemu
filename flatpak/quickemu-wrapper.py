@@ -168,12 +168,6 @@ def attach_console():
     else:
         raise SystemExit("ERROR! Serial console did not become available.")
 
-    # Wake up getty so the login prompt shows up immediately on attach.
-    try:
-        sock.sendall(b"\n")
-    except OSError:
-        pass
-
     stdin = sys.stdin.fileno()
     if not os.isatty(stdin):
         # No TTY (e.g. CI or a pipe): just stream the boot output for a while.
