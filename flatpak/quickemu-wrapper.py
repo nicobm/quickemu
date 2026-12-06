@@ -67,7 +67,10 @@ def boot_alpine(args):
             f"Delete {ISO} and retry."
         )
     print(f"ISO verified: {actual}", file=sys.stderr, flush=True)
-    exec_quickemu(["--vm", CONF] + args)
+    # CLI overrides win over whatever the user has in an existing config.
+    exec_quickemu(
+        ["--vm", CONF, "--viewer", "none", "--sound-card", "none"] + args
+    )
 
 
 def main():
