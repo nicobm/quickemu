@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Build and install the quickemu Flatpak inside a Fedora Toolbox.
+"""Build and install the quickemu Flatpak using a Fedora Toolbox.
 
-The Toolbox provides flatpak-builder without touching the host system. Since
-Toolbox shares $HOME, both the per-user Flatpak installation and the repo are
-visible inside the container and on the host.
+The Toolbox only provides flatpak-builder. Runtimes are installed from the
+system Flathub remote (enabled with pkexec through GNOME's polkit agent when
+needed). The build is exported to a local repo and installed from a stable,
+disabled remote named ``quickemu-local``, so no ``*-origin`` remote is left
+behind.
 
 Examples:
     python3 build.py
@@ -16,89 +18,153 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent
 APP_ID = "org.quickemu.Quickemu"
 MANIFEST = "org.quickemu.Quickemu.yml"
-RUNTIME_VERSION = "26.08"
-FLATHUB = "https://flathub.org/repo/flathub.flatpakrepo"
+LOCAL_REMOTE = "quickemu-local"
+FLATHUB = "flathub"
+FLATHUB_URL = "https://flathub.org/repo/flathub.flatpakrepo"
 FLATHUB_RUNTIME_REPO = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+RUNTIME_VERSION = "26.08"
+RUNTIME = f"org.freedesktop.Platform/x86_64/{RUNTIME_VERSION}"
+SDK = f"org.freedesktop.Sdk/x86_64/{RUNTIME_VERSION}"
 QEMU_EXTENSION = "org.virt_manager.virt_manager.Extension.Qemu"
 DEFAULT_TOOLBOX = "quickemu-build"
 
 
-def sh(cmd, check=True, capture=False, stdin=None):
-    print(f"$ {' '.join(cmd)}", flush=True)
-    proc = subprocess.run(
-        cmd, check=False, text=True, capture_output=capture, input=stdin
-    )
+def output(cmd):
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def run(cmd, check=False, stdin=None):
+    print(f"$ {' '.join(str(c) for c in cmd)}", flush=True)
+    proc = subprocess.run(cmd, check=False, text=True, input=stdin)
     if check and proc.returncode != 0:
-        raise SystemExit(f"command failed ({proc.returncode}): {' '.join(cmd)}")
-    if capture:
-        return proc.stdout
+        raise SystemExit(f"command failed ({proc.returncode})")
     return proc.returncode
 
 
-def inside(toolbox, cmd, check=True, capture=False):
-    return sh(["toolbox", "run", "-c", toolbox, "--"] + cmd, check=check, capture=capture)
+def in_toolbox():
+    return Path("/run/.toolboxenv").exists()
+
+
+def on_host(args):
+    """Run on the real host from Toolbx so polkit uses the GNOME dialog."""
+    if in_toolbox() and shutil.which("flatpak-spawn"):
+        return ["flatpak-spawn", "--host"] + args
+    return args
+
+
+def remote_state(scope, name):
+    """'enabled', 'disabled' or 'missing' for a remote, including disabled ones."""
+    for extra in (["--show-disabled"], []):
+        proc = subprocess.run(
+            ["flatpak", "remotes", scope] + extra + ["--columns=name,options"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        if proc.returncode != 0:
+            continue
+        for line in proc.stdout.splitlines():
+            fields = line.split("\t")
+            if fields and fields[0] == name:
+                options = fields[1].split(",") if len(fields) > 1 else []
+                return "disabled" if "disabled" in options else "enabled"
+        return "missing"
+    return "missing"
+
+
+def ensure_flathub_system():
+    state = remote_state("--system", FLATHUB)
+    if state == "enabled":
+        return True
+    if not shutil.which("pkexec"):
+        print("error: pkexec is not available; cannot change the system remote.", file=sys.stderr)
+        return False
+    if state == "disabled":
+        print("Enabling the system flathub remote (GNOME will ask for the password).")
+        command = ["flatpak", "remote-modify", "--system", "--enable", FLATHUB]
+    else:
+        print("Adding the system flathub remote (GNOME will ask for the password).")
+        command = ["flatpak", "remote-add", "--system", "--if-not-exists", FLATHUB, FLATHUB_URL]
+    if run(on_host(["pkexec"] + command)) != 0:
+        return False
+    return remote_state("--system", FLATHUB) == "enabled"
+
+
+def ref_installed(ref, scope=None):
+    command = ["flatpak", "info"]
+    if scope:
+        command.append(scope)
+    command.append(ref)
+    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def install_ref(ref):
+    if ref_installed(ref):
+        return True
+    if not ensure_flathub_system():
+        return False
+    print(f"Installing {ref} from flathub (system)...")
+    run(["flatpak", "install", "-y", "--system", FLATHUB, ref])
+    return ref_installed(ref)
+
+
+def toolbox_has_container(name):
+    return name in output(["toolbox", "list", "--containers"]).split()
 
 
 def ensure_toolbox(name, recreate=False):
-    listing = sh(["toolbox", "list", "--containers"], check=True, capture=True)
-    exists = name in listing
-    if exists and recreate:
-        sh(["toolbox", "rm", "-f", name])
-        exists = False
-    if not exists:
-        # toolbox create has no -y flag: answer the image download prompt.
-        sh(["toolbox", "create", "-c", name], stdin="y\n")
+    if recreate and toolbox_has_container(name):
+        run(["toolbox", "rm", "-f", name])
+    if not toolbox_has_container(name):
+        # --assumeyes answers the Fedora image download prompt.
+        run(["toolbox", "--assumeyes", "create", "--container", name], check=True)
+    if subprocess.run(
+        ["toolbox", "run", "-c", name, "--", "bash", "-lc", "command -v flatpak-builder"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode != 0:
+        run(["toolbox", "run", "-c", name, "--", "sudo", "dnf", "install", "-y",
+             "flatpak", "flatpak-builder"], check=True)
+
+
+def inside(name, cmd, check=False):
+    return run(["toolbox", "run", "-c", name, "--"] + cmd, check=check)
+
+
+def install_local(repo_uri):
+    """Install from a stable local remote, then leave it disabled."""
+    state = remote_state("--user", LOCAL_REMOTE)
+    if state == "missing":
+        run(["flatpak", "remote-add", "--user", "--no-gpg-verify",
+             "--no-use-for-deps", "--enumerate", "--url=" + repo_uri,
+             LOCAL_REMOTE], check=True)
     else:
-        print(f"Toolbox '{name}' already exists.")
+        run(["flatpak", "remote-modify", "--user", "--no-gpg-verify",
+             "--no-use-for-deps", "--enumerate", "--enable",
+             "--url=" + repo_uri, LOCAL_REMOTE], check=True)
 
-    # dnf inside the Toolbox; the Toolbox user has passwordless sudo.
-    installed = inside(name, ["bash", "-lc", "command -v flatpak-builder"], check=False)
-    if installed != 0:
-        inside(name, ["sudo", "dnf", "install", "-y", "flatpak", "flatpak-builder"])
+    refs = [
+        line for line in output(["flatpak", "remote-ls", "--user", "--all",
+                                 "--columns=ref", LOCAL_REMOTE]).splitlines()
+        if line.startswith(APP_ID + "/") or line.startswith("app/" + APP_ID + "/")
+    ]
+    if not refs:
+        raise SystemExit(f"{LOCAL_REMOTE} does not provide {APP_ID}")
+    run(["flatpak", "install", "--user", "--reinstall", "--noninteractive",
+         LOCAL_REMOTE] + refs, check=True)
+    run(["flatpak", "remote-modify", "--user", "--disable", LOCAL_REMOTE])
 
-
-def flatpak_target():
-    """Prefer the system Flathub remote, enabling it through polkit if disabled."""
-    all_remotes = (
-        sh(["flatpak", "remote-list", "--system", "--show-disabled"],
-           check=False, capture=True) or ""
-    ).split()
-    if "flathub" not in all_remotes:
-        return "--user"
-
-    enabled = (
-        sh(["flatpak", "remote-list", "--system"], check=False, capture=True) or ""
-    ).split()
-    if "flathub" not in enabled:
-        print("Enabling the system flathub remote; polkit may ask for your password.")
-        # No sudo here: Flatpak triggers the GNOME polkit password dialog.
-        sh(["flatpak", "remote-modify", "--system", "--enable", "flathub"])
-    return "--system"
-
-
-def ensure_runtime():
-    target = flatpak_target()
-    remotes = sh(["flatpak", "remote-list", target], check=False, capture=True) or ""
-    if "flathub" not in remotes.split():
-        sh(["flatpak", "remote-add", "--if-not-exists", target, "flathub", FLATHUB])
-
-    # System installs normally need root; use non-interactive sudo when available.
-    prefix = []
-    if target == "--system" and sh(["sudo", "-n", "true"], check=False) == 0:
-        prefix = ["sudo", "-n"]
-
-    sh(
-        prefix
-        + [
-            "flatpak", "install", "-y", target, "flathub",
-            f"org.freedesktop.Platform/x86_64/{RUNTIME_VERSION}",
-            f"org.freedesktop.Sdk/x86_64/{RUNTIME_VERSION}",
-            QEMU_EXTENSION,
-        ]
-    )
+    # Remove stale flatpak-builder origin remotes left by earlier builds.
+    for remote in output(["flatpak", "remotes", "--user", "--show-disabled",
+                          "--columns=name"]).splitlines():
+        if remote == FLATHUB or not remote.endswith("-origin"):
+            continue
+        if remote in output(["flatpak", "list", "--user", "--all", "--columns=origin"]).splitlines():
+            continue
+        run(["flatpak", "remote-delete", "--user", "--force", "--noninteractive", remote])
 
 
 def main():
@@ -110,47 +176,42 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="only prepare prerequisites")
     args = parser.parse_args()
 
-    root = os.path.dirname(os.path.abspath(__file__))
-    manifest = os.path.join(root, MANIFEST)
-    build_dir = os.path.join(root, "build-flatpak")
-
-    if not os.path.isfile(manifest):
+    manifest = ROOT / MANIFEST
+    if not manifest.is_file():
         parser.error(f"manifest not found: {manifest}")
-    if shutil.which("toolbox") is None:
+    if not shutil.which("toolbox"):
         parser.error("toolbox is not installed on the host")
 
     ensure_toolbox(args.toolbox, args.recreate)
-    ensure_runtime()
+
+    for ref in (RUNTIME, SDK, QEMU_EXTENSION):
+        if not install_ref(ref):
+            raise SystemExit(f"could not install {ref} from the system Flathub remote")
 
     if not args.skip_build:
-        inside(
-            args.toolbox,
-            [
-                "flatpak-builder", "--force-clean", "--user", "--install",
-                "--disable-rofiles-fuse", "--install-deps-from=flathub",
-                build_dir, manifest,
-            ],
-        )
+        repo = ROOT / "repo"
+        build_dir = ROOT / "build-flatpak"
+        inside(args.toolbox, [
+            "flatpak-builder", "--user", "--force-clean", "--disable-rofiles-fuse",
+            "--install-deps-from=flathub", "--repo=" + str(repo),
+            str(build_dir), str(manifest),
+        ], check=True)
+        install_local(repo.as_uri())
 
     print("=== permissions ===", flush=True)
-    sh(["flatpak", "info", "--show-permissions", APP_ID], check=False)
+    run(["flatpak", "info", "--show-permissions", APP_ID])
 
     if args.bundle:
-        repo = os.path.expanduser("~/.local/share/flatpak/repo")
-        bundle = os.path.abspath(os.path.expanduser(args.bundle))
-        sh(
-            [
-                "flatpak", "build-bundle", repo, bundle, APP_ID, "master",
-                "--runtime-repo", FLATHUB_RUNTIME_REPO,
-            ]
-        )
-        print(f"Bundle: {bundle}", flush=True)
+        bundle = Path(args.bundle).expanduser().resolve()
+        run(["flatpak", "build-bundle", str(ROOT / "repo"), str(bundle), APP_ID, "master",
+             "--runtime-repo", FLATHUB_RUNTIME_REPO], check=True)
+        print(f"Bundle: {bundle}")
 
     if args.smoke:
-        smoke = os.path.join(root, "tests", "flatpak_smoke.py")
-        sh([sys.executable, smoke, "--iso", os.path.abspath(os.path.expanduser(args.smoke))])
+        smoke = ROOT / "tests" / "flatpak_smoke.py"
+        run([sys.executable, str(smoke), "--iso", str(Path(args.smoke).expanduser().resolve())])
 
-    print("Done.", flush=True)
+    print("Done.")
     return 0
 
 

@@ -24,3 +24,9 @@
 *.zs-old
 __pycache__/
 .direnv/
+# Flatpak build artifacts (local OSTree repo, build dir and builder cache)
+/repo/
+/build-flatpak/
+/.flatpak-build/
+/.flatpak-builder/
+*.flatpak
