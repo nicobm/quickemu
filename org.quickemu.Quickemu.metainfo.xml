@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.quickemu.Quickemu</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Quickemu</name>
+  <summary>Quickly create and run optimised virtual machines</summary>
+  <description>
+    <p>
+      Quickemu is a Bash wrapper around QEMU that creates and runs optimised
+      Linux, macOS and Windows virtual machines with sensible defaults.
+    </p>
+    <p>
+      This Flatpak bundles QEMU, the SPICE viewer, UEFI firmware and the
+      supporting tools so quickemu can be installed on any distribution,
+      including immutable systems such as Fedora Silverblue or Bazzite.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.quickemu.Quickemu.desktop</launchable>
+  <url type="homepage">https://github.com/quickemu-project/quickemu</url>
+  <url type="bugtracker">https://github.com/quickemu-project/quickemu/issues</url>
+  <developer id="org.quickemu">
+    <name>Quickemu Project</name>
+  </developer>
+  <categories>
+    <category>System</category>
+    <category>Emulator</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="4.9.10" date="2026-12-05"/>
+  </releases>
+</component>

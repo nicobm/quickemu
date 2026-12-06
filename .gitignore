@@ -20,5 +20,7 @@
 *.sh
 *.sock
 *.xml
+!org.quickemu.Quickemu.metainfo.xml
 *.zs-old
+__pycache__/
 .direnv/

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Quickemu
+GenericName=Virtual Machine Manager
+Comment=Quickly create and run optimised Linux, macOS and Windows virtual machines
+Exec=quickemu
+Terminal=true
+Icon=org.quickemu.Quickemu
+Categories=System;Emulator;
+Keywords=QEMU;VM;Virtualization;
+StartupNotify=true

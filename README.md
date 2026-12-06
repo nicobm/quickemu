@@ -1,3 +1,47 @@
+# nicobm/quickemu fork additions
+
+## Flatpak
+
+A self-contained Flatpak is available in `org.quickemu.Quickemu.yml`. QEMU comes
+from the shared `org.virt_manager.virt_manager.Extension.Qemu` Flatpak extension,
+so no QEMU compilation is needed; the manifest only bundles the SPICE viewer,
+UEFI firmware and the quickemu scripts. It also works on immutable systems such
+as Fedora Silverblue or Bazzite. The easiest way is `build.py`, which creates a
+Fedora Toolbox, installs `flatpak-builder` inside it and builds/installs the
+Flatpak into the user installation:
+
+```shell
+python3 build.py
+python3 build.py --bundle org.quickemu.Quickemu.flatpak
+python3 build.py --smoke ~/Downloads/alpine-virt-3.25.0-x86_64.iso
+```
+
+The QEMU extension is installed automatically with the app. Alternatively, with
+`org.flatpak.Builder` already installed and a Freedesktop 26.08 SDK:
+
+```shell
+flatpak install -y flathub org.flatpak.Builder
+flatpak run org.flatpak.Builder --force-clean --user --install \
+  build-flatpak org.quickemu.Quickemu.yml
+```
+
+The Flatpak only requests network access and `/dev/kvm`. It has no access to the
+host filesystem, home directory, sound or display sockets, so VM disks, ISOs
+and configuration files must live inside its own sandbox home:
+
+```shell
+flatpak run org.quickemu.Quickemu --version
+cp alpine-virt.iso ~/.var/app/org.quickemu.Quickemu/
+```
+
+A headless smoke test is provided:
+
+```shell
+python3 tests/flatpak_smoke.py --iso ~/Downloads/alpine-virt-3.25.0-x86_64.iso
+```
+
+----
+
 <!-- tailor:social-header:start -->
 <p align="center">
   <a href="https://quickemu.wimpys.world"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/quickemu-project/quickemu/social-assets/hero-dark.svg"><img src="https://raw.githubusercontent.com/quickemu-project/quickemu/social-assets/hero-light.svg" alt="Quickemu"></picture></a>

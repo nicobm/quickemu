@@ -1,0 +1,98 @@
+app-id: org.quickemu.Quickemu
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: quickemu
+finish-args:
+- --share=network
+- --device=kvm
+add-extensions:
+  org.virt_manager.virt_manager.Extension:
+    version: stable
+    directory: lib/extensions
+    subdirectories: true
+    merge-dirs: bin;lib;share
+    add-ld-path: lib
+    no-autodownload: false
+    autodelete: false
+cleanup:
+- /include
+- /lib/pkgconfig
+- /share/pkgconfig
+- /share/doc
+- /share/gtk-doc
+- /share/man
+- /share/info
+- '*.a'
+- '*.la'
+cleanup-commands:
+- mkdir -p ${FLATPAK_DEST}/lib/extensions
+modules:
+- name: spice-protocol
+  buildsystem: meson
+  sources:
+  - type: archive
+    url: https://www.spice-space.org/download/releases/spice-protocol-0.14.3.tar.xz
+    sha256: f986e5bc2a1598532c4897f889afb0df9257ac21c160c083703ae7c8de99487a
+- name: python3-six
+  buildsystem: simple
+  build-commands:
+  - pip3 install --prefix=/app six-1.17.0-py2.py3-none-any.whl
+  sources:
+  - type: file
+    url: https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl
+    sha256: 4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+- name: python-pyparsing
+  buildsystem: simple
+  build-commands:
+  - pip3 install --prefix=/app pyparsing-2.4.6-py2.py3-none-any.whl
+  sources:
+  - type: file
+    url: https://files.pythonhosted.org/packages/5d/bc/1e58593167fade7b544bfe9502a26dc860940a79ab306e651e7f13be68c2/pyparsing-2.4.6-py2.py3-none-any.whl
+    sha256: c342dccb5250c08d45fd6f8b4a559613ca603b57498511740e65cd11a2e7dcec
+- name: phodav
+  buildsystem: meson
+  config-opts:
+  - -Dsystemdsystemunitdir=/app/lib/systemd/system
+  - -Dudevrulesdir=/app/lib/udev/rules.d
+  sources:
+  - type: archive
+    url: https://download.gnome.org/sources/phodav/3.0/phodav-3.0.tar.xz
+    sha256: 392ec2d06d50300dcff1ef269a2a985304e29bce3520002fca29f2edc1d138d1
+- name: spice-gtk
+  buildsystem: meson
+  build-options:
+    env:
+      PYTHONPATH: /app
+  config-opts:
+  - -Dvapi=disabled
+  - -Dwebdav=enabled
+  - -Dgtk_doc=disabled
+  - -Dusbredir=disabled
+  - -Dpolkit=disabled
+  sources:
+  - type: archive
+    url: https://www.spice-space.org/download/gtk/spice-gtk-0.42.tar.xz
+    sha256: 9380117f1811ad1faa1812cb6602479b6290d4a0d8cc442d44427f7f6c0e7a58
+- name: quickemu
+  buildsystem: simple
+  build-commands:
+  - install -Dm755 quickemu /app/lib/quickemu/quickemu
+  - install -Dm755 quickget /app/lib/quickemu/quickget
+  - install -Dm755 chunkcheck /app/lib/quickemu/chunkcheck
+  - install -Dm755 quickreport /app/lib/quickemu/quickreport
+  - for f in quickemu quickget chunkcheck quickreport; do printf '#!/bin/sh\nexport PATH=/app/lib/extensions/bin:$PATH\nexec /app/lib/quickemu/%s "$@"\n' "$f" > /app/bin/$f; chmod 755 /app/bin/$f; done
+  - install -Dm644 org.quickemu.Quickemu.desktop /app/share/applications/org.quickemu.Quickemu.desktop
+  - install -Dm644 org.quickemu.Quickemu.metainfo.xml /app/share/metainfo/org.quickemu.Quickemu.metainfo.xml
+  - install -Dm644 docs/quickemu.1 /app/share/man/man1/quickemu.1
+  - install -Dm644 docs/quickget.1 /app/share/man/man1/quickget.1
+  - install -Dm644 docs/quickemu_conf.5 /app/share/man/man5/quickemu_conf.5
+  sources:
+  - type: git
+    url: https://github.com/quickemu-project/quickemu.git
+    tag: 4.9.10
+    commit: fde4d54d6acb53d9468a58fc7e2e2b9c5d53cf15
+  - type: file
+    path: org.quickemu.Quickemu.desktop
+  - type: file
+    path: org.quickemu.Quickemu.metainfo.xml
