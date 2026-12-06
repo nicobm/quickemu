@@ -70,6 +70,19 @@ def stop_vm():
         raise SystemExit(f"ERROR! Could not stop the VM: {exc}")
 
 
+def remove_vm_files():
+    """Delete the disk and EFI vars so the next boot starts from scratch."""
+    for path in (
+        os.path.join(SANDBOX_HOME, "alpine.qcow2"),
+        os.path.join(SANDBOX_HOME, "OVMF_VARS.fd"),
+    ):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+    print("VM disk and EFI variables removed (--rm).", file=sys.stderr, flush=True)
+
+
 def download(url, path):
     print(f"Downloading {os.path.basename(path)}...", file=sys.stderr, flush=True)
     with urllib.request.urlopen(url, timeout=60) as response, open(path, "wb") as out:
@@ -170,7 +183,7 @@ def attach_console():
         sock.close()
 
 
-def boot_alpine(args, console=True):
+def boot_alpine(args, console=True, rm=False):
     os.makedirs(SANDBOX_HOME, exist_ok=True)
     if not os.path.isfile(CONF):
         shutil.copy2(SHIPPED_CONF, CONF)
@@ -179,13 +192,13 @@ def boot_alpine(args, console=True):
         if "--kill" in args:
             stop_vm()
             print("Alpine VM stopped.", file=sys.stderr, flush=True)
+            if rm:
+                remove_vm_files()
             raise SystemExit(0)
-        if not console:
-            raise SystemExit(
-                "ERROR! The Alpine VM is already running. Stop it with:\n"
-                "  flatpak run org.quickemu.Quickemu --alpine --kill"
-            )
         attach_console()
+        if rm:
+            stop_vm()
+            remove_vm_files()
         return
 
     url = conf_value("iso_url", SHIPPED_CONF)
@@ -212,6 +225,9 @@ def boot_alpine(args, console=True):
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             )
         attach_console()
+        if rm:
+            stop_vm()
+            remove_vm_files()
         return
 
     # CLI overrides win over whatever the user has in an existing config.
@@ -229,8 +245,9 @@ def main():
     if alias or (len(argv) > 1 and argv[1] == "--alpine"):
         # --attach / --console are accepted as explicit aliases; attaching is
         # the default behaviour of --alpine.
-        args = [a for a in args if a not in ("--attach", "--console")]
-        boot_alpine(args)
+        rm = "--rm" in args
+        args = [a for a in args if a not in ("--attach", "--console", "--rm")]
+        boot_alpine(args, rm=rm)
         return
     exec_quickemu(argv[1:])
 

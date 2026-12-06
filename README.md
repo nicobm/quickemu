@@ -54,6 +54,17 @@ On a fresh start the wrapper extracts the kernel and initramfs from the
 verified ISO and boots them with `console=ttyS0`. If the VM is already
 running, `--alpine` simply reattaches to it.
 
+The VM is persistent by default: `alpine.qcow2` and the EFI variables survive
+restarts. Add `--rm` for a disposable VM:
+
+```shell
+flatpak run org.quickemu.Quickemu --alpine --rm
+```
+
+When you detach (Ctrl+C) or use `--alpine --rm --kill`, the wrapper stops the
+VM and deletes its disk and EFI variables, so the next start is fresh — the
+equivalent of `podman run --rm`.
+
 Optional build modes:
 
 ```shell
