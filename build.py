@@ -172,7 +172,7 @@ def install_local(repo_uri):
             continue
         if remote in output(["flatpak", "list", "--user", "--all", "--columns=origin"]).splitlines():
             continue
-        run(["flatpak", "remote-delete", "--user", "--force", "--noninteractive", remote])
+        run(["flatpak", "remote-delete", "--user", "--force", remote])
 
 
 def main():

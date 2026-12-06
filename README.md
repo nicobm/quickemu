@@ -1,45 +1,189 @@
-# nicobm/quickemu fork additions
+# nicobm/quickemu — Flatpak build
 
-## Flatpak
+This fork adds a reproducible, terminal-only Flatpak build of quickemu. It does
+not modify quickemu itself: the upstream `4.9.10` code is used as-is, wrapped
+only by a launcher that puts the QEMU extension on `PATH`.
 
-A self-contained Flatpak is available in `org.quickemu.Quickemu.yml`. QEMU comes
-from the shared `org.virt_manager.virt_manager.Extension.Qemu` Flatpak extension,
-so no QEMU compilation is needed; firmware comes from the extension too and the
-manifest only bundles the quickemu scripts. It also works on immutable systems such
-as Fedora Silverblue or Bazzite. The easiest way is `build.py`, which creates a
-Fedora Toolbox, installs `flatpak-builder` inside it and builds/installs the
-Flatpak into the user installation. The SPICE GTK viewer is not bundled: set
-`viewer="none"` in the VM config for terminal-only use:
+## Index
+
+1. [Quick start](#1-quick-start)
+2. [How to run a VM](#2-how-to-run-a-vm)
+3. [What is included](#3-what-is-included)
+4. [Dependencies](#4-dependencies)
+5. [The build script](#5-the-build-script)
+6. [Permissions and security](#6-permissions-and-security)
+7. [Smoke test](#7-smoke-test)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Upstream README](#9-upstream-readme)
+
+## 1. Quick start
+
+Requirements: `flatpak`, `toolbox` and a Fedora-based host (the script installs
+`flatpak-builder` inside a Toolbx container). Building needs no root: system
+changes are requested through GNOME's polkit dialog.
 
 ```shell
 python3 build.py
-python3 build.py --bundle org.quickemu.Quickemu.flatpak
-python3 build.py --smoke ~/Downloads/alpine-virt-3.25.0-x86_64.iso
-```
-
-The QEMU extension is installed automatically with the app. Alternatively, with
-`org.flatpak.Builder` already installed and a Freedesktop 26.08 SDK:
-
-```shell
-flatpak install -y flathub org.flatpak.Builder
-flatpak run org.flatpak.Builder --force-clean --user --install \
-  build-flatpak org.quickemu.Quickemu.yml
-```
-
-The Flatpak only requests network access and `/dev/kvm`. It has no access to the
-host filesystem, home directory, sound or display sockets, so VM disks, ISOs
-and configuration files must live inside its own sandbox home:
-
-```shell
 flatpak run org.quickemu.Quickemu --version
-cp alpine-virt.iso ~/.var/app/org.quickemu.Quickemu/
+# 4.9.10, using qemu 11.0.1
 ```
 
-A headless smoke test is provided:
+Optional build modes:
+
+```shell
+python3 build.py --bundle org.quickemu.Quickemu.flatpak   # single-file bundle
+python3 build.py --smoke ~/Downloads/alpine-virt-3.25.0-x86_64.iso
+python3 build.py --recreate                              # recreate the Toolbox
+python3 build.py --skip-build                            # prerequisites only
+```
+
+## 2. How to run a VM
+
+quickemu is a CLI tool. Running it without arguments prints the help banner; it
+has no interactive ISO picker.
+
+Create a VM with `quickget` (runs inside the Flatpak, so everything is stored
+in its own sandbox home):
+
+```shell
+flatpak run --command=quickget org.quickemu.Quickemu alpine 3.25
+```
+
+Then edit the generated `.conf` in `~/.var/app/org.quickemu.Quickemu/` and add:
+
+```shell
+viewer="none"
+```
+
+Finally boot it:
+
+```shell
+flatpak run org.quickemu.Quickemu \
+  --vm ~/.var/app/org.quickemu.Quickemu/alpine-3.25.conf
+```
+
+`--viewer none` can also be passed on the command line instead of editing the
+config. The SPICE GTK viewer is deliberately not bundled, so this is a
+headless build: use the serial console or SSH (`-p 22220` by default).
+
+With your own ISO, a minimal config is enough:
+
+```shell
+guest_os="linux"
+disk_img="/home/USER/.var/app/org.quickemu.Quickemu/disk.qcow2"
+iso="/home/USER/.var/app/org.quickemu.Quickemu/alpine.iso"
+viewer="none"
+display="spice"
+```
+
+VM disks, EFI variables, logs and sockets all live inside
+`~/.var/app/org.quickemu.Quickemu/` because the Flatpak has no host filesystem
+access.
+
+## 3. What is included
+
+| File | Purpose |
+| --- | --- |
+| `org.quickemu.Quickemu.yml` | Flatpak manifest: one module (`quickemu`), desktop file, metainfo and icon |
+| `org.quickemu.Quickemu.desktop` | Desktop entry (`Exec=quickemu`) |
+| `org.quickemu.Quickemu.metainfo.xml` | AppStream metadata |
+| `build.py` | Build helper: Toolbox, flatpak-builder, remote management, optional bundle and smoke test |
+| `tests/flatpak_smoke.py` | Headless boot test through the QEMU monitor |
+
+Not bundled on purpose: QEMU, UEFI firmware, the SPICE GTK viewer (`spicy`),
+phodav/WebDAV and their build dependencies. QEMU and firmware come from a
+Flathub extension; the viewer is not needed for terminal use.
+
+## 4. Dependencies
+
+**Runtime (inside the Flatpak)**
+
+- `org.freedesktop.Platform//26.08` and `org.freedesktop.Sdk//26.08` from
+  Flathub — installed from the **system** remote by `build.py`.
+- `org.virt_manager.virt_manager.Extension.Qemu` (QEMU 11.0.1) from Flathub.
+  The manifest declares its extension point, so Flatpak mounts it at
+  `/app/lib/extensions`. A three-line wrapper prepends `/app/lib/extensions/bin`
+  to `PATH`; this is how `command -v qemu-system-x86_64` works without patching
+  quickemu. The extension also provides the OVMF/AAVMF firmware.
+- The bundled quickemu scripts are the unmodified upstream `4.9.10` tag.
+
+**Host (build time)**
+
+- `flatpak`, `toolbox` and `pkexec`.
+- `flatpak-builder` is installed with `dnf` inside the Toolbx container.
+- `sudo` is not required on the host: system Flathub changes go through
+  `pkexec`, which shows the GNOME password dialog.
+
+## 5. The build script
+
+`build.py` reproduces the same pattern used in the `senjin-recomp` project:
+
+1. Creates/uses the Toolbx container `quickemu-build`, answering the image
+   download prompt automatically (`toolbox --assumeyes create`).
+2. Installs `flatpak` and `flatpak-builder` inside it with `dnf`.
+3. Makes sure the **system** `flathub` remote exists and is enabled (using
+   `pkexec` through `flatpak-spawn --host` when running inside Toolbx).
+4. Installs the platform, SDK and QEMU extension from that system remote.
+5. Builds with `flatpak-builder --disable-rofiles-fuse --repo=repo/ ...`.
+6. Adds a user remote named `quickemu-local` pointing at the local `repo/`,
+   installs the app with `--no-deps` (runtimes are already system-installed),
+   then **disables** the remote so it does not appear in `flatpak remotes`.
+7. Removes stale `*-origin` remotes left by earlier builds.
+
+Local build output (`repo/`, `build-flatpak/`, `.flatpak-builder/`, etc.) is
+gitignored and never committed.
+
+## 6. Permissions and security
+
+The Flatpak requests only two permissions:
+
+- `--share=network` — needed by `quickget` and for user-mode VM networking.
+  Note that Flatpak's network permission also exposes abstract Unix sockets
+  from the host; this is a Flatpak limitation.
+- `--device=kvm` — the narrowest device permission that grants `/dev/kvm`.
+
+There is no host/home filesystem access, no PulseAudio, no X11/Wayland and no
+D-Bus access. VM files are confined to the app's sandbox home, and the 9P
+shared folder points there too, not to the real home directory.
+
+Other notes:
+
+- `quickemu-local` uses `--no-gpg-verify`, which is normal for a local OSTree
+  repo owned by the user.
+- QEMU comes from the Flathub-maintained extension, not from an unofficial
+  binary.
+- Use official guest images: as with any virtualizer, a malicious guest could
+  exploit a QEMU bug. The sandbox limits the blast radius but does not remove
+  the risk.
+
+License: the fork's code stays MIT, as upstream. Bundled components keep their
+own licenses (QEMU GPL-2.0+, SPICE LGPL-2.1+, EDK2 BSD-2-Clause-Patent).
+
+## 7. Smoke test
 
 ```shell
 python3 tests/flatpak_smoke.py --iso ~/Downloads/alpine-virt-3.25.0-x86_64.iso
 ```
+
+It copies the ISO into the sandbox home, starts a VM with `viewer="none"`,
+`display="spice"` and `gl="off"`, checks that the QEMU process is alive, queries
+the monitor with `info status` / `info kvm`, and prints `PASS` or `FAIL`. A
+successful run reports `VM status: running` with QEMU 11.0.1.
+
+## 8. Troubleshooting
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `spicy is not installed` | The viewer is not bundled; add `viewer="none"` to the config or pass `--viewer none` |
+| `Remote "flathub" not found` during install | Handled: the app is installed with `--no-deps`; runtimes come from the system remote |
+| `Failure spawning rofiles-fuse` | Handled: `flatpak-builder` runs with `--disable-rofiles-fuse` |
+| No `/dev/kvm` | The host must expose KVM; the Flatpak only requests `--device=kvm` |
+| `quickemu-local` not visible | Expected: it is disabled. Use `flatpak remotes --show-disabled` |
+| polkit password dialog | Required to enable/add the system Flathub remote; it is triggered with `pkexec` |
+
+## 9. Upstream README
+
+Everything below the separator is the original upstream README, unchanged.
 
 ----
 
