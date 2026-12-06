@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shutil
+import socket
 import sys
 import urllib.request
 
@@ -17,6 +18,32 @@ SHIPPED_CONF = "/app/share/quickemu/alpine.conf"
 SANDBOX_HOME = os.path.expanduser("~/.var/app/org.quickemu.Quickemu")
 CONF = os.path.join(SANDBOX_HOME, "alpine.conf")
 ISO = os.path.join(SANDBOX_HOME, "alpine-virt-3.25.0-x86_64.iso")
+MONITOR = os.path.join(SANDBOX_HOME, "alpine-monitor.socket")
+
+
+def monitor_socket():
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(3)
+    sock.connect(MONITOR)
+    return sock
+
+
+def vm_is_running():
+    try:
+        monitor_socket().close()
+        return True
+    except OSError:
+        return False
+
+
+def stop_vm():
+    """Hard-stop the VM through its QEMU monitor (pidfiles use sandbox PIDs)."""
+    try:
+        sock = monitor_socket()
+        sock.sendall(b"quit\n")
+        sock.close()
+    except OSError as exc:
+        raise SystemExit(f"ERROR! Could not stop the VM: {exc}")
 
 
 def exec_quickemu(args):
@@ -50,6 +77,16 @@ def boot_alpine(args):
     os.makedirs(SANDBOX_HOME, exist_ok=True)
     if not os.path.isfile(CONF):
         shutil.copy2(SHIPPED_CONF, CONF)
+
+    if vm_is_running():
+        if "--kill" in args:
+            stop_vm()
+            print("Alpine VM stopped.", file=sys.stderr, flush=True)
+            raise SystemExit(0)
+        raise SystemExit(
+            "ERROR! The Alpine VM is already running. Stop it with:\n"
+            "  flatpak run org.quickemu.Quickemu --alpine --kill"
+        )
 
     url = conf_value("iso_url")
     expected = conf_value("iso_sha256")
