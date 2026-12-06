@@ -136,15 +136,12 @@ def inside(name, cmd, check=False):
 
 def install_local(repo_uri):
     """Install from a stable local remote, then leave it disabled."""
-    state = remote_state("--user", LOCAL_REMOTE)
-    if state == "missing":
-        run(["flatpak", "remote-add", "--user", "--no-gpg-verify",
-             "--no-use-for-deps", "--enumerate", "--url=" + repo_uri,
-             LOCAL_REMOTE], check=True)
-    else:
-        run(["flatpak", "remote-modify", "--user", "--no-gpg-verify",
-             "--no-use-for-deps", "--enumerate", "--enable",
-             "--url=" + repo_uri, LOCAL_REMOTE], check=True)
+    # Recreate the remote instead of using --enumerate: that flag is not
+    # available on older Flatpak versions. A fresh remote enumerates by default.
+    if remote_state("--user", LOCAL_REMOTE) != "missing":
+        run(["flatpak", "remote-delete", "--user", "--force", LOCAL_REMOTE])
+    run(["flatpak", "remote-add", "--user", "--no-gpg-verify",
+         "--no-use-for-deps", LOCAL_REMOTE, repo_uri], check=True)
 
     refs = [
         line for line in output(["flatpak", "remote-ls", "--user", "--all",
@@ -193,7 +190,7 @@ def main():
         build_dir = ROOT / "build-flatpak"
         inside(args.toolbox, [
             "flatpak-builder", "--user", "--force-clean", "--disable-rofiles-fuse",
-            "--install-deps-from=flathub", "--repo=" + str(repo),
+            "--repo=" + str(repo),
             str(build_dir), str(manifest),
         ], check=True)
         install_local(repo.as_uri())
