@@ -36,7 +36,9 @@ modules:
   - install -Dm755 quickget /app/lib/quickemu/quickget
   - install -Dm755 chunkcheck /app/lib/quickemu/chunkcheck
   - install -Dm755 quickreport /app/lib/quickemu/quickreport
-  - for f in quickemu quickget chunkcheck quickreport; do printf '#!/bin/sh\nexport PATH=/app/lib/extensions/bin:$PATH\nexec /app/lib/quickemu/%s "$@"\n' "$f" > /app/bin/$f; chmod 755 /app/bin/$f; done
+  - for f in quickget chunkcheck quickreport; do printf '#!/bin/sh\nexport PATH=/app/lib/extensions/bin:$PATH\nexec /app/lib/quickemu/%s "$@"\n' "$f" > /app/bin/$f; chmod 755 /app/bin/$f; done
+  - install -Dm755 quickemu-wrapper.py /app/bin/quickemu
+  - ln -s /app/bin/quickemu /app/bin/quickemu-alpine
   - install -Dm644 org.quickemu.Quickemu.desktop /app/share/applications/org.quickemu.Quickemu.desktop
   - install -Dm644 org.quickemu.Quickemu.metainfo.xml /app/share/metainfo/org.quickemu.Quickemu.metainfo.xml
   - install -Dm644 org.quickemu.Quickemu.svg /app/share/icons/hicolor/scalable/apps/org.quickemu.Quickemu.svg
@@ -58,3 +60,5 @@ modules:
     dest-filename: org.quickemu.Quickemu.svg
   - type: file
     path: alpine.conf
+  - type: file
+    path: flatpak/quickemu-wrapper.py

@@ -28,6 +28,18 @@ flatpak run org.quickemu.Quickemu --version
 # 4.9.10, using qemu 11.0.1
 ```
 
+To boot the bundled Alpine example in one command:
+
+```shell
+flatpak run --command=quickemu-alpine org.quickemu.Quickemu
+# equivalent to:
+flatpak run org.quickemu.Quickemu --alpine
+```
+
+The entry point copies `alpine.conf` into the sandbox home, downloads and
+verifies the ISO if needed, and starts the VM. It is a wrapper around the
+unmodified quickemu script, so no upstream code is patched.
+
 Optional build modes:
 
 ```shell
@@ -103,6 +115,7 @@ access.
 | `org.quickemu.Quickemu.metainfo.xml` | AppStream metadata |
 | `build.py` | Build helper: Toolbox, flatpak-builder, remote management, optional bundle and smoke test |
 | `tests/flatpak_smoke.py` | Headless boot test through the QEMU monitor |
+| `flatpak/quickemu-wrapper.py` | Launcher adding `--alpine` and the `quickemu-alpine` entry point |
 | `alpine.conf` | Ready-to-use Alpine 3.25 VM config with ISO URL and SHA256 |
 | `.gitignore` | Ignores local Flatpak build output; allows `alpine.conf` and the metainfo |
 | `README.md` | This fork guide; upstream README is kept below the separator |
@@ -117,6 +130,7 @@ Files that belong to this fork (everything else in the tree is upstream):
 - `org.quickemu.Quickemu.metainfo.xml`
 - `org.quickemu.Quickemu.yml`
 - `tests/flatpak_smoke.py`
+- `flatpak/quickemu-wrapper.py`
 
 Not bundled on purpose: QEMU, UEFI firmware, the SPICE GTK viewer (`spicy`),
 phodav/WebDAV and their build dependencies. QEMU and firmware come from a
