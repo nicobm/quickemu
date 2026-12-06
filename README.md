@@ -66,15 +66,29 @@ flatpak run org.quickemu.Quickemu \
 config. The SPICE GTK viewer is deliberately not bundled, so this is a
 headless build: use the serial console or SSH (`-p 22220` by default).
 
-With your own ISO, a minimal config is enough:
+A ready-made `alpine.conf` is included in the repo and installed at
+`/app/share/quickemu/alpine.conf`. It points at the official Alpine 3.25 virt
+ISO and records its SHA256 so a manual download can be verified:
 
 ```shell
-guest_os="linux"
-disk_img="/home/USER/.var/app/org.quickemu.Quickemu/disk.qcow2"
-iso="/home/USER/.var/app/org.quickemu.Quickemu/alpine.iso"
-viewer="none"
-display="spice"
+iso_url="https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-virt-3.25.0-x86_64.iso"
+iso_sha256="185c413aa9120a3a44caa6a63f8591fd4780f20a551fd3f9a7c96851f3c83360"
 ```
+
+Copy the config and the ISO into the Flatpak home, verify the download, then
+boot it:
+
+```shell
+iso_dir="$HOME/.var/app/org.quickemu.Quickemu"
+mkdir -p "$iso_dir"
+curl -fL -o "$iso_dir/alpine-virt-3.25.0-x86_64.iso" "$iso_url"
+(cd "$iso_dir" && echo "$iso_sha256  alpine-virt-3.25.0-x86_64.iso" | sha256sum -c -)
+flatpak run --command=sh org.quickemu.Quickemu -c 'cp /app/share/quickemu/alpine.conf $HOME/.var/app/org.quickemu.Quickemu/'
+flatpak run org.quickemu.Quickemu --vm "$iso_dir/alpine.conf"
+```
+
+The config itself uses `$HOME` paths, so the same file also works outside the
+Flatpak.
 
 VM disks, EFI variables, logs and sockets all live inside
 `~/.var/app/org.quickemu.Quickemu/` because the Flatpak has no host filesystem
@@ -89,6 +103,20 @@ access.
 | `org.quickemu.Quickemu.metainfo.xml` | AppStream metadata |
 | `build.py` | Build helper: Toolbox, flatpak-builder, remote management, optional bundle and smoke test |
 | `tests/flatpak_smoke.py` | Headless boot test through the QEMU monitor |
+| `alpine.conf` | Ready-to-use Alpine 3.25 VM config with ISO URL and SHA256 |
+| `.gitignore` | Ignores local Flatpak build output; allows `alpine.conf` and the metainfo |
+| `README.md` | This fork guide; upstream README is kept below the separator |
+
+Files that belong to this fork (everything else in the tree is upstream):
+
+- `.gitignore`
+- `README.md`
+- `alpine.conf`
+- `build.py`
+- `org.quickemu.Quickemu.desktop`
+- `org.quickemu.Quickemu.metainfo.xml`
+- `org.quickemu.Quickemu.yml`
+- `tests/flatpak_smoke.py`
 
 Not bundled on purpose: QEMU, UEFI firmware, the SPICE GTK viewer (`spicy`),
 phodav/WebDAV and their build dependencies. QEMU and firmware come from a

@@ -40,6 +40,7 @@ modules:
   - install -Dm644 org.quickemu.Quickemu.desktop /app/share/applications/org.quickemu.Quickemu.desktop
   - install -Dm644 org.quickemu.Quickemu.metainfo.xml /app/share/metainfo/org.quickemu.Quickemu.metainfo.xml
   - install -Dm644 org.quickemu.Quickemu.svg /app/share/icons/hicolor/scalable/apps/org.quickemu.Quickemu.svg
+  - install -Dm644 alpine.conf /app/share/quickemu/alpine.conf
   - install -Dm644 docs/quickemu.1 /app/share/man/man1/quickemu.1
   - install -Dm644 docs/quickget.1 /app/share/man/man1/quickget.1
   - install -Dm644 docs/quickemu_conf.5 /app/share/man/man5/quickemu_conf.5
@@ -55,3 +56,5 @@ modules:
   - type: file
     path: pages/icon.svg
     dest-filename: org.quickemu.Quickemu.svg
+  - type: file
+    path: alpine.conf
