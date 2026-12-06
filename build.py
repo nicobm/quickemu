@@ -26,9 +26,11 @@ QEMU_EXTENSION = "org.virt_manager.virt_manager.Extension.Qemu"
 DEFAULT_TOOLBOX = "quickemu-build"
 
 
-def sh(cmd, check=True, capture=False):
+def sh(cmd, check=True, capture=False, stdin=None):
     print(f"$ {' '.join(cmd)}", flush=True)
-    proc = subprocess.run(cmd, check=False, text=True, capture_output=capture)
+    proc = subprocess.run(
+        cmd, check=False, text=True, capture_output=capture, input=stdin
+    )
     if check and proc.returncode != 0:
         raise SystemExit(f"command failed ({proc.returncode}): {' '.join(cmd)}")
     if capture:
@@ -47,7 +49,8 @@ def ensure_toolbox(name, recreate=False):
         sh(["toolbox", "rm", "-f", name])
         exists = False
     if not exists:
-        sh(["toolbox", "create", "-c", name])
+        # toolbox create has no -y flag: answer the image download prompt.
+        sh(["toolbox", "create", "-c", name], stdin="y\n")
     else:
         print(f"Toolbox '{name}' already exists.")
 
@@ -57,16 +60,44 @@ def ensure_toolbox(name, recreate=False):
         inside(name, ["sudo", "dnf", "install", "-y", "flatpak", "flatpak-builder"])
 
 
-def ensure_runtime(name):
-    inside(name, ["flatpak", "remote-add", "--if-not-exists", "--user", "flathub", FLATHUB])
-    inside(
-        name,
-        [
-            "flatpak", "install", "-y", "--user", "flathub",
+def flatpak_target():
+    """Prefer the system Flathub remote, enabling it through polkit if disabled."""
+    all_remotes = (
+        sh(["flatpak", "remote-list", "--system", "--show-disabled"],
+           check=False, capture=True) or ""
+    ).split()
+    if "flathub" not in all_remotes:
+        return "--user"
+
+    enabled = (
+        sh(["flatpak", "remote-list", "--system"], check=False, capture=True) or ""
+    ).split()
+    if "flathub" not in enabled:
+        print("Enabling the system flathub remote; polkit may ask for your password.")
+        # No sudo here: Flatpak triggers the GNOME polkit password dialog.
+        sh(["flatpak", "remote-modify", "--system", "--enable", "flathub"])
+    return "--system"
+
+
+def ensure_runtime():
+    target = flatpak_target()
+    remotes = sh(["flatpak", "remote-list", target], check=False, capture=True) or ""
+    if "flathub" not in remotes.split():
+        sh(["flatpak", "remote-add", "--if-not-exists", target, "flathub", FLATHUB])
+
+    # System installs normally need root; use non-interactive sudo when available.
+    prefix = []
+    if target == "--system" and sh(["sudo", "-n", "true"], check=False) == 0:
+        prefix = ["sudo", "-n"]
+
+    sh(
+        prefix
+        + [
+            "flatpak", "install", "-y", target, "flathub",
             f"org.freedesktop.Platform/x86_64/{RUNTIME_VERSION}",
             f"org.freedesktop.Sdk/x86_64/{RUNTIME_VERSION}",
             QEMU_EXTENSION,
-        ],
+        ]
     )
 
 
@@ -89,13 +120,14 @@ def main():
         parser.error("toolbox is not installed on the host")
 
     ensure_toolbox(args.toolbox, args.recreate)
-    ensure_runtime(args.toolbox)
+    ensure_runtime()
 
     if not args.skip_build:
         inside(
             args.toolbox,
             [
                 "flatpak-builder", "--force-clean", "--user", "--install",
+                "--disable-rofiles-fuse", "--install-deps-from=flathub",
                 build_dir, manifest,
             ],
         )
