@@ -291,11 +291,14 @@ def main():
         index = 0
         while index < len(args):
             flag = args[index]
-            if flag in ("-m", "--memory", "--ram", "--disc", "--disk"):
+            if flag in (
+                "-m", "--memory", "-memory", "--ram", "-ram",
+                "--disc", "-disc", "--disk", "-disk", "--d", "-d",
+            ):
                 if index + 1 >= len(args):
                     raise SystemExit(f"ERROR! {flag} needs a size (e.g. 5G)")
                 value = size_value(args[index + 1])
-                if flag in ("-m", "--memory", "--ram"):
+                if flag in ("-m", "--memory", "-memory", "--ram", "-ram"):
                     ram = value
                 else:
                     disc = value

@@ -71,10 +71,11 @@ VM sizing and networking accept podman-like flags:
 flatpak run org.quickemu.Quickemu --alpine -m 5G --disc 60 --no-network
 ```
 
-- `-m`, `--memory` and `--ram` set the guest RAM (a bare number means GiB).
-- `--disc` (or `--disk`) sets the disk size for a newly created disk. Podman
+- RAM accepts `-m`, `--memory`, `-memory`, `--ram` and `-ram`.
+- Disk accepts `-d`, `--d`, `-disc`, `--disc`, `-disk` and `--disk`. Podman
   has no `--disc`; this maps to quickemu's `disk_size` and needs `--rm` to
   take effect on an existing VM.
+- A bare number means GiB (`-m 4` → `4G`, `-d 60` → `60G`).
 - `--no-network` boots with `network="none"` (podman's equivalent of
   `--network none`).
 
