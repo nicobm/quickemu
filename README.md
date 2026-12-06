@@ -40,18 +40,19 @@ The entry point copies `alpine.conf` into the sandbox home, downloads and
 verifies the ISO if needed, and starts the VM. It is a wrapper around the
 unmodified quickemu script, so no upstream code is patched.
 
-To boot the VM and attach directly to its serial console (no SPICE client
-needed):
+`--alpine` starts the VM and attaches the terminal to its serial console in
+one step, so you land directly at `localhost login:` (no SPICE client needed):
 
 ```shell
-flatpak run org.quickemu.Quickemu --alpine --console
-# press Ctrl+C to detach; the VM keeps running
+flatpak run org.quickemu.Quickemu --alpine
+# --attach (and --console) are accepted as explicit aliases
+# log in as root (no password); Ctrl+C detaches, the VM keeps running
 flatpak run org.quickemu.Quickemu --alpine --kill
 ```
 
-The console mode extracts the kernel and initramfs from the verified ISO and
-boots them with `console=ttyS0`, so Alpine shows `localhost login:` on the
-serial socket. The default Alpine virt ISO does not do this on its own.
+On a fresh start the wrapper extracts the kernel and initramfs from the
+verified ISO and boots them with `console=ttyS0`. If the VM is already
+running, `--alpine` simply reattaches to it.
 
 Optional build modes:
 

@@ -122,6 +122,12 @@ def attach_console():
     else:
         raise SystemExit("ERROR! Serial console did not become available.")
 
+    # Wake up getty so the login prompt shows up immediately on attach.
+    try:
+        sock.sendall(b"\n")
+    except OSError:
+        pass
+
     stdin = sys.stdin.fileno()
     if not os.isatty(stdin):
         # No TTY (e.g. CI or a pipe): just stream the boot output for a while.
@@ -141,7 +147,9 @@ def attach_console():
     print("Connected to Alpine serial console (Ctrl+C to detach).",
           file=sys.stderr, flush=True)
     try:
-        tty.setraw(stdin)
+        # cbreak keeps ISIG: Ctrl+C detaches instead of going to the guest,
+        # while typed characters are still delivered immediately.
+        tty.setcbreak(stdin)
         while True:
             readable, _, _ = select.select([stdin, sock.fileno()], [], [])
             for fd in readable:
@@ -162,7 +170,7 @@ def attach_console():
         sock.close()
 
 
-def boot_alpine(args, console=False):
+def boot_alpine(args, console=True):
     os.makedirs(SANDBOX_HOME, exist_ok=True)
     if not os.path.isfile(CONF):
         shutil.copy2(SHIPPED_CONF, CONF)
@@ -219,9 +227,10 @@ def main():
     args = argv[2:] if not alias else argv[1:]
 
     if alias or (len(argv) > 1 and argv[1] == "--alpine"):
-        console = "--console" in args
-        args = [a for a in args if a != "--console"]
-        boot_alpine(args, console=console)
+        # --attach / --console are accepted as explicit aliases; attaching is
+        # the default behaviour of --alpine.
+        args = [a for a in args if a not in ("--attach", "--console")]
+        boot_alpine(args)
         return
     exec_quickemu(argv[1:])
 
