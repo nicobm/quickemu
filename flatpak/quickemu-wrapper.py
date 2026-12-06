@@ -97,7 +97,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def prepare_console_config():
+def prepare_console_config(ram=None, disc=None, no_network=False):
     """Boot the ISO kernel directly with console=ttyS0 so the serial socket
     provides a login prompt instead of an empty VGA console."""
     if not (os.path.isfile(VMLINUZ) and os.path.isfile(INITRAMFS)):
@@ -114,14 +114,47 @@ def prepare_console_config():
             'guest_os="linux"\n'
             f'disk_img="{os.path.join(SANDBOX_HOME, "alpine.qcow2")}"\n'
             f'iso="{ISO}"\n'
-            'ram="1G"\n'
-            'viewer="none"\n'
+            f'ram="{ram or "1G"}"\n'
+            + (f'disk_size="{disc}"\n' if disc else "")
+            + ('network="none"\n' if no_network else "")
+            + 'viewer="none"\n'
             'display="spice"\n'
             'gl="off"\n'
             'sound_card="none"\n'
             f'extra_args="-kernel {VMLINUZ} -initrd {INITRAMFS} '
             '-append console=ttyS0"\n'
         )
+
+
+def size_value(value):
+    """Normalize a size and reject anything that could inject shell code into
+    the config, which quickemu sources as a shell script."""
+    if not re.fullmatch(r"\d+[KMGT]?", value, re.IGNORECASE):
+        raise SystemExit(f"ERROR! Invalid size: {value} (use e.g. 5, 5G, 512M)")
+    return value + "G" if value[-1].isdigit() else value.upper()
+
+
+def print_connection_info(persistent=True, ram=None, disc=None, no_network=False):
+    print("=== Alpine VM ready ===", file=sys.stderr, flush=True)
+    print("  Console: attached below (Ctrl+C to detach).", file=sys.stderr, flush=True)
+    if no_network:
+        print("  Network: none (--no-network).", file=sys.stderr, flush=True)
+    else:
+        print(
+            "  SSH:     ssh <user>@localhost -p 22220 "
+            "(requires sshd enabled in the guest).",
+            file=sys.stderr, flush=True,
+        )
+    print(f"  RAM:     {ram or '1G'}", file=sys.stderr, flush=True)
+    print(
+        f"  Disk:    {os.path.join(SANDBOX_HOME, 'alpine.qcow2')}"
+        + (f" ({disc})" if disc else ""),
+        file=sys.stderr, flush=True,
+    )
+    print(
+        "  Mode:    " + ("persistent" if persistent else "disposable (--rm)"),
+        file=sys.stderr, flush=True,
+    )
 
 
 def attach_console():
@@ -183,7 +216,7 @@ def attach_console():
         sock.close()
 
 
-def boot_alpine(args, console=True, rm=False):
+def boot_alpine(args, console=True, rm=False, ram=None, disc=None, no_network=False):
     os.makedirs(SANDBOX_HOME, exist_ok=True)
     if not os.path.isfile(CONF):
         shutil.copy2(SHIPPED_CONF, CONF)
@@ -195,6 +228,9 @@ def boot_alpine(args, console=True, rm=False):
             if rm:
                 remove_vm_files()
             raise SystemExit(0)
+        print_connection_info(
+            persistent=not rm, ram=ram, disc=disc, no_network=no_network
+        )
         attach_console()
         if rm:
             stop_vm()
@@ -215,15 +251,24 @@ def boot_alpine(args, console=True, rm=False):
             f"Delete {ISO} and retry."
         )
     print(f"ISO verified: {actual}", file=sys.stderr, flush=True)
+    if disc and os.path.exists(os.path.join(SANDBOX_HOME, "alpine.qcow2")):
+        print(
+            "WARNING! --disc only applies when the disk is created; "
+            "use --rm to start with a fresh disk.",
+            file=sys.stderr, flush=True,
+        )
 
     if console:
-        prepare_console_config()
+        prepare_console_config(ram, disc, no_network)
         with open(LOG, "wb") as log:
             subprocess.Popen(
                 [REAL_QUICKEMU, "--vm", CONF, "--viewer", "none",
                  "--sound-card", "none"],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             )
+        print_connection_info(
+            persistent=not rm, ram=ram, disc=disc, no_network=no_network
+        )
         attach_console()
         if rm:
             stop_vm()
@@ -246,8 +291,28 @@ def main():
         # --attach / --console are accepted as explicit aliases; attaching is
         # the default behaviour of --alpine.
         rm = "--rm" in args
-        args = [a for a in args if a not in ("--attach", "--console", "--rm")]
-        boot_alpine(args, rm=rm)
+        no_network = "--no-network" in args
+        ram = disc = None
+        rest = []
+        index = 0
+        while index < len(args):
+            flag = args[index]
+            if flag in ("-m", "--memory", "--ram", "--disc", "--disk"):
+                if index + 1 >= len(args):
+                    raise SystemExit(f"ERROR! {flag} needs a size (e.g. 5G)")
+                value = size_value(args[index + 1])
+                if flag in ("-m", "--memory", "--ram"):
+                    ram = value
+                else:
+                    disc = value
+                index += 2
+                continue
+            if flag not in ("--attach", "--console", "--rm", "--no-network"):
+                rest.append(flag)
+            index += 1
+        boot_alpine(
+            rest, rm=rm, ram=ram, disc=disc, no_network=no_network
+        )
         return
     exec_quickemu(argv[1:])
 

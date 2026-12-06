@@ -65,6 +65,19 @@ When you detach (Ctrl+C) or use `--alpine --rm --kill`, the wrapper stops the
 VM and deletes its disk and EFI variables, so the next start is fresh — the
 equivalent of `podman run --rm`.
 
+VM sizing and networking accept podman-like flags:
+
+```shell
+flatpak run org.quickemu.Quickemu --alpine -m 5G --disc 60 --no-network
+```
+
+- `-m`, `--memory` and `--ram` set the guest RAM (a bare number means GiB).
+- `--disc` (or `--disk`) sets the disk size for a newly created disk. Podman
+  has no `--disc`; this maps to quickemu's `disk_size` and needs `--rm` to
+  take effect on an existing VM.
+- `--no-network` boots with `network="none"` (podman's equivalent of
+  `--network none`).
+
 Optional build modes:
 
 ```shell
