@@ -103,13 +103,14 @@ def ref_installed(ref, scope=None):
 
 
 def install_ref(ref):
-    if ref_installed(ref):
+    """Install runtimes from the system Flathub remote."""
+    if ref_installed(ref, "--system"):
         return True
     if not ensure_flathub_system():
         return False
     print(f"Installing {ref} from flathub (system)...")
     run(["flatpak", "install", "-y", "--system", FLATHUB, ref])
-    return ref_installed(ref)
+    return ref_installed(ref, "--system")
 
 
 def toolbox_has_container(name):
@@ -153,8 +154,14 @@ def install_local(repo_uri):
 
     # --reinstall looks up the origin recorded on the installed app (which may
     # be an old flathub/*-origin remote). Remove the old install first instead.
-    run(["flatpak", "uninstall", "--user", "--noninteractive", APP_ID])
-    run(["flatpak", "install", "--user", "--noninteractive",
+    subprocess.run(
+        ["flatpak", "uninstall", "--user", "--noninteractive", APP_ID],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    # Runtimes are already installed system-wide and Flatpak finds them at
+    # runtime; --no-deps stops install from looking for a flathub remote in
+    # the user installation.
+    run(["flatpak", "install", "--user", "--noninteractive", "--no-deps",
          LOCAL_REMOTE] + refs, check=True)
     run(["flatpak", "remote-modify", "--user", "--disable", LOCAL_REMOTE])
 
