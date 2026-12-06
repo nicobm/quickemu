@@ -97,7 +97,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def prepare_console_config(ram=None, disc=None, no_network=False):
+def prepare_console_config(ram=None, disc=None, no_network=False, ssh=True):
     """Boot the ISO kernel directly with console=ttyS0 so the serial socket
     provides a login prompt instead of an empty VGA console."""
     if not (os.path.isfile(VMLINUZ) and os.path.isfile(INITRAMFS)):
@@ -117,6 +117,9 @@ def prepare_console_config(ram=None, disc=None, no_network=False):
             f'ram="{ram or "1G"}"\n'
             + (f'disk_size="{disc}"\n' if disc else "")
             + ('network="none"\n' if no_network else "")
+            # quickemu always auto-picks an SSH port; neutralizing get_port
+            # leaves ssh_port empty so no hostfwd rule is added to QEMU.
+            + ('' if ssh else 'get_port() { :; }\nssh_port=""\n')
             + 'viewer="none"\n'
             'display="spice"\n'
             'gl="off"\n'
@@ -134,12 +137,16 @@ def size_value(value):
     return value + "G" if value[-1].isdigit() else value.upper()
 
 
-def print_connection_info(persistent=True, ram=None, disc=None, no_network=False):
+def print_connection_info(
+    persistent=True, ram=None, disc=None, no_network=False, ssh=True
+):
     print("=== Alpine VM ready ===", file=sys.stderr, flush=True)
     print("  Console: attached below (Ctrl+C to detach).", file=sys.stderr, flush=True)
     if no_network:
         print("  Network: none (--no-network).", file=sys.stderr, flush=True)
-    else:
+    if not ssh:
+        print("  SSH:     disabled (--no-ssh).", file=sys.stderr, flush=True)
+    elif not no_network:
         print(
             "  SSH:     ssh <user>@localhost -p 22220 "
             "(requires sshd enabled in the guest).",
@@ -218,7 +225,9 @@ def attach_console():
         sock.close()
 
 
-def boot_alpine(args, console=True, rm=False, ram=None, disc=None, no_network=False):
+def boot_alpine(
+    args, console=True, rm=False, ram=None, disc=None, no_network=False, ssh=True
+):
     os.makedirs(SANDBOX_HOME, exist_ok=True)
     if not os.path.isfile(CONF):
         shutil.copy2(SHIPPED_CONF, CONF)
@@ -231,7 +240,7 @@ def boot_alpine(args, console=True, rm=False, ram=None, disc=None, no_network=Fa
                 remove_vm_files()
             raise SystemExit(0)
         print_connection_info(
-            persistent=not rm, ram=ram, disc=disc, no_network=no_network
+            persistent=not rm, ram=ram, disc=disc, no_network=no_network, ssh=ssh
         )
         attach_console()
         if rm:
@@ -261,7 +270,7 @@ def boot_alpine(args, console=True, rm=False, ram=None, disc=None, no_network=Fa
         )
 
     if console:
-        prepare_console_config(ram, disc, no_network)
+        prepare_console_config(ram, disc, no_network, ssh)
         with open(LOG, "wb") as log:
             subprocess.Popen(
                 [REAL_QUICKEMU, "--vm", CONF, "--viewer", "none",
@@ -269,7 +278,7 @@ def boot_alpine(args, console=True, rm=False, ram=None, disc=None, no_network=Fa
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             )
         print_connection_info(
-            persistent=not rm, ram=ram, disc=disc, no_network=no_network
+            persistent=not rm, ram=ram, disc=disc, no_network=no_network, ssh=ssh
         )
         attach_console()
         if rm:
@@ -294,6 +303,7 @@ def main():
         # the default behaviour of --alpine.
         rm = "--rm" in args
         no_network = "--no-network" in args
+        ssh = not any(a in ("--no-ssh", "-no-ssh") for a in args)
         ram = disc = None
         rest = []
         index = 0
@@ -312,11 +322,15 @@ def main():
                     disc = value
                 index += 2
                 continue
-            if flag not in ("--attach", "--console", "--rm", "--no-network"):
+            if flag not in (
+                "--attach", "--console", "--rm", "--no-network",
+                "--ssh", "-ssh", "--no-ssh", "-no-ssh",
+            ):
                 rest.append(flag)
             index += 1
         boot_alpine(
-            rest, rm=rm, ram=ram, disc=disc, no_network=no_network
+            rest, rm=rm, ram=ram, disc=disc,
+            no_network=no_network, ssh=ssh,
         )
         return
     exec_quickemu(argv[1:])

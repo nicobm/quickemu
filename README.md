@@ -78,6 +78,8 @@ flatpak run org.quickemu.Quickemu --alpine -m 5G --disc 60 --no-network
 - A bare number means GiB (`-m 4` → `4G`, `-d 60` → `60G`).
 - `--no-network` boots with `network="none"` (podman's equivalent of
   `--network none`).
+- SSH forwarding is enabled by default; `--no-ssh` / `-no-ssh` disables it
+  (with `--ssh` / `-ssh` as the explicit aliases to turn it back on).
 
 Optional build modes:
 
