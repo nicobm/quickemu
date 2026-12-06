@@ -168,6 +168,14 @@ def attach_console():
     else:
         raise SystemExit("ERROR! Serial console did not become available.")
 
+    # On a fresh boot the kernel output arrives immediately, so no wake-up is
+    # needed. On a reattach to an already booted VM the socket is silent and
+    # getty will not redraw the prompt until it receives input: send a single
+    # newline only in that case (sending it always caused a flood of blanks).
+    ready, _, _ = select.select([sock.fileno()], [], [], 0.6)
+    if not ready:
+        sock.sendall(b"\n")
+
     stdin = sys.stdin.fileno()
     if not os.isatty(stdin):
         # No TTY (e.g. CI or a pipe): just stream the boot output for a while.
