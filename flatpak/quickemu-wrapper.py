@@ -2,15 +2,21 @@
 """Flatpak launcher for quickemu.
 
 Adds an ``--alpine`` shortcut (and a ``quickemu-alpine`` alias) without
-modifying the upstream quickemu scripts.
+modifying the upstream quickemu scripts. ``--alpine --console`` also attaches
+an interactive serial console to the running VM.
 """
 
 import hashlib
 import os
 import re
+import select
 import shutil
 import socket
+import subprocess
 import sys
+import termios
+import time
+import tty
 import urllib.request
 
 REAL_QUICKEMU = "/app/lib/quickemu/quickemu"
@@ -18,19 +24,37 @@ SHIPPED_CONF = "/app/share/quickemu/alpine.conf"
 SANDBOX_HOME = os.path.expanduser("~/.var/app/org.quickemu.Quickemu")
 CONF = os.path.join(SANDBOX_HOME, "alpine.conf")
 ISO = os.path.join(SANDBOX_HOME, "alpine-virt-3.25.0-x86_64.iso")
+BOOT_DIR = os.path.join(SANDBOX_HOME, "alpine-boot")
+VMLINUZ = os.path.join(BOOT_DIR, "boot/vmlinuz-virt")
+INITRAMFS = os.path.join(BOOT_DIR, "boot/initramfs-virt")
 MONITOR = os.path.join(SANDBOX_HOME, "alpine-monitor.socket")
+SERIAL = os.path.join(SANDBOX_HOME, "alpine-serial.socket")
+LOG = os.path.join(SANDBOX_HOME, "alpine-qemu.log")
 
 
-def monitor_socket():
+def exec_quickemu(args):
+    os.execv(REAL_QUICKEMU, [REAL_QUICKEMU] + args)
+
+
+def conf_value(name, path=CONF):
+    with open(path, encoding="utf-8") as stream:
+        text = stream.read()
+    match = re.search(rf'^{name}="([^"]+)"', text, re.MULTILINE)
+    if not match:
+        raise SystemExit(f"ERROR! {name} not found in {CONF}")
+    return match.group(1)
+
+
+def socket_connect(path, timeout=3):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(3)
-    sock.connect(MONITOR)
+    sock.settimeout(timeout)
+    sock.connect(path)
     return sock
 
 
 def vm_is_running():
     try:
-        monitor_socket().close()
+        socket_connect(MONITOR).close()
         return True
     except OSError:
         return False
@@ -39,24 +63,11 @@ def vm_is_running():
 def stop_vm():
     """Hard-stop the VM through its QEMU monitor (pidfiles use sandbox PIDs)."""
     try:
-        sock = monitor_socket()
+        sock = socket_connect(MONITOR)
         sock.sendall(b"quit\n")
         sock.close()
     except OSError as exc:
         raise SystemExit(f"ERROR! Could not stop the VM: {exc}")
-
-
-def exec_quickemu(args):
-    os.execv(REAL_QUICKEMU, [REAL_QUICKEMU] + args)
-
-
-def conf_value(name):
-    with open(CONF, encoding="utf-8") as stream:
-        text = stream.read()
-    match = re.search(rf'^{name}="([^"]+)"', text, re.MULTILINE)
-    if not match:
-        raise SystemExit(f"ERROR! {name} not found in {CONF}")
-    return match.group(1)
 
 
 def download(url, path):
@@ -73,7 +84,85 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def boot_alpine(args):
+def prepare_console_config():
+    """Boot the ISO kernel directly with console=ttyS0 so the serial socket
+    provides a login prompt instead of an empty VGA console."""
+    if not (os.path.isfile(VMLINUZ) and os.path.isfile(INITRAMFS)):
+        os.makedirs(BOOT_DIR, exist_ok=True)
+        print("Extracting Alpine kernel and initramfs from the ISO...",
+              file=sys.stderr, flush=True)
+        subprocess.run(
+            ["bsdtar", "-xf", ISO, "-C", BOOT_DIR,
+             "boot/vmlinuz-virt", "boot/initramfs-virt"],
+            check=True,
+        )
+    with open(CONF, "w", encoding="utf-8") as stream:
+        stream.write(
+            'guest_os="linux"\n'
+            f'disk_img="{os.path.join(SANDBOX_HOME, "alpine.qcow2")}"\n'
+            f'iso="{ISO}"\n'
+            'ram="1G"\n'
+            'viewer="none"\n'
+            'display="spice"\n'
+            'gl="off"\n'
+            'sound_card="none"\n'
+            f'extra_args="-kernel {VMLINUZ} -initrd {INITRAMFS} '
+            '-append console=ttyS0"\n'
+        )
+
+
+def attach_console():
+    """Relay the terminal to the QEMU serial socket until Ctrl+C."""
+    for _ in range(30):
+        try:
+            sock = socket_connect(SERIAL)
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        raise SystemExit("ERROR! Serial console did not become available.")
+
+    stdin = sys.stdin.fileno()
+    if not os.isatty(stdin):
+        # No TTY (e.g. CI or a pipe): just stream the boot output for a while.
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            readable, _, _ = select.select([sock.fileno()], [], [], 1)
+            for _fd in readable:
+                data = sock.recv(4096)
+                if not data:
+                    sock.close()
+                    return
+                os.write(1, data)
+        sock.close()
+        return
+
+    saved = termios.tcgetattr(stdin)
+    print("Connected to Alpine serial console (Ctrl+C to detach).",
+          file=sys.stderr, flush=True)
+    try:
+        tty.setraw(stdin)
+        while True:
+            readable, _, _ = select.select([stdin, sock.fileno()], [], [])
+            for fd in readable:
+                if fd == stdin:
+                    data = os.read(fd, 4096)
+                    if not data:
+                        return
+                    sock.sendall(data)
+                else:
+                    data = sock.recv(4096)
+                    if not data:
+                        return
+                    os.write(1, data)
+    except (KeyboardInterrupt, OSError):
+        pass
+    finally:
+        termios.tcsetattr(stdin, termios.TCSADRAIN, saved)
+        sock.close()
+
+
+def boot_alpine(args, console=False):
     os.makedirs(SANDBOX_HOME, exist_ok=True)
     if not os.path.isfile(CONF):
         shutil.copy2(SHIPPED_CONF, CONF)
@@ -83,20 +172,21 @@ def boot_alpine(args):
             stop_vm()
             print("Alpine VM stopped.", file=sys.stderr, flush=True)
             raise SystemExit(0)
-        raise SystemExit(
-            "ERROR! The Alpine VM is already running. Stop it with:\n"
-            "  flatpak run org.quickemu.Quickemu --alpine --kill"
-        )
+        if not console:
+            raise SystemExit(
+                "ERROR! The Alpine VM is already running. Stop it with:\n"
+                "  flatpak run org.quickemu.Quickemu --alpine --kill"
+            )
+        attach_console()
+        return
 
-    url = conf_value("iso_url")
-    expected = conf_value("iso_sha256")
-
+    url = conf_value("iso_url", SHIPPED_CONF)
+    expected = conf_value("iso_sha256", SHIPPED_CONF)
     if not os.path.isfile(ISO):
         try:
             download(url, ISO)
         except OSError as exc:
             raise SystemExit(f"ERROR! Could not download the ISO: {exc}")
-
     actual = sha256(ISO)
     if actual != expected:
         raise SystemExit(
@@ -104,6 +194,18 @@ def boot_alpine(args):
             f"Delete {ISO} and retry."
         )
     print(f"ISO verified: {actual}", file=sys.stderr, flush=True)
+
+    if console:
+        prepare_console_config()
+        with open(LOG, "wb") as log:
+            subprocess.Popen(
+                [REAL_QUICKEMU, "--vm", CONF, "--viewer", "none",
+                 "--sound-card", "none"],
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        attach_console()
+        return
+
     # CLI overrides win over whatever the user has in an existing config.
     exec_quickemu(
         ["--vm", CONF, "--viewer", "none", "--sound-card", "none"] + args
@@ -114,10 +216,13 @@ def main():
     os.environ["PATH"] = "/app/lib/extensions/bin:" + os.environ.get("PATH", "")
     argv = sys.argv
     alias = os.path.basename(argv[0]) == "quickemu-alpine"
+    args = argv[2:] if not alias else argv[1:]
 
     if alias or (len(argv) > 1 and argv[1] == "--alpine"):
-        rest = argv[2:] if not alias else argv[1:]
-        boot_alpine(rest)
+        console = "--console" in args
+        args = [a for a in args if a != "--console"]
+        boot_alpine(args, console=console)
+        return
     exec_quickemu(argv[1:])
 
 
