@@ -101,10 +101,6 @@ def main():
             if run(cmd) != 0:
                 ok = False
 
-        # spicy needs a display; in this headless test we only check that the
-        # binary is bundled and do not treat its display error as a failure.
-        run(["flatpak", "run", "--command=spicy", args.app, "--version"])
-
         print("=== booting test VM ===", flush=True)
         proc = subprocess.Popen(
             ["flatpak", "run", args.app, "--vm", conf],

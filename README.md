@@ -4,11 +4,12 @@
 
 A self-contained Flatpak is available in `org.quickemu.Quickemu.yml`. QEMU comes
 from the shared `org.virt_manager.virt_manager.Extension.Qemu` Flatpak extension,
-so no QEMU compilation is needed; the manifest only bundles the SPICE viewer,
-UEFI firmware and the quickemu scripts. It also works on immutable systems such
+so no QEMU compilation is needed; firmware comes from the extension too and the
+manifest only bundles the quickemu scripts. It also works on immutable systems such
 as Fedora Silverblue or Bazzite. The easiest way is `build.py`, which creates a
 Fedora Toolbox, installs `flatpak-builder` inside it and builds/installs the
-Flatpak into the user installation:
+Flatpak into the user installation. The SPICE GTK viewer is not bundled: set
+`viewer="none"` in the VM config for terminal-only use:
 
 ```shell
 python3 build.py
